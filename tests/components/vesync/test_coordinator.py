@@ -99,6 +99,7 @@ def _dual_fryer_response(status_1: str, status_2: str) -> dict[str, Any]:
     "stopped",
     [
         pytest.param(_dual_fryer_response("cookEnd", "standby"), id="finished"),
+        pytest.param(_dual_fryer_response("cookStop", "standby"), id="paused"),
         pytest.param({"code": -11300027, "msg": "device offline"}, id="offline"),
     ],
 )
@@ -137,6 +138,29 @@ async def test_polls_faster_while_cooking(
     # Back to the regular interval
     assert await polls_after(UPDATE_INTERVAL_COOKING + 1, stopped) == 0
     assert await polls_after(UPDATE_INTERVAL_COOKING, stopped) == 1
+
+
+async def test_polls_faster_while_preheating(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    aioclient_mock: AiohttpClientMocker,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Test a preheating air fryer is polled more often, too."""
+    mock_devices_response(
+        aioclient_mock,
+        "CS158-AF Air Fryer Cooking",
+        details_override={"cookStatus": "heating", "preheatLastTime": 3},
+    )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+
+    for seconds in (UPDATE_INTERVAL + 1, UPDATE_INTERVAL_COOKING + 1):
+        polls = aioclient_mock.call_count
+        freezer.tick(timedelta(seconds=seconds))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done(wait_background_tasks=True)
+        assert aioclient_mock.call_count == polls + 1
 
 
 async def test_update_failed_on_vesync_error(
